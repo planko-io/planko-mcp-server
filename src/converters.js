@@ -86,10 +86,26 @@ function containsHtmlTags(text) {
 
 // --- BlockNote -> Markdown ---
 
+// PL376: links (BlockNote inline `link`: href + content, sem text). Mesma regra no back, front e planko-agent.
+const LINK_SCHEME = /^(?:https?|mailto):/i;
+const HREF_ESCAPES = { '(': '%28', ')': '%29' };
+const escapeLinkLabel = (label) => label.replace(/\r?\n/g, ' ').replace(/[\\[\]]/g, '\\$&');
+const encodeLinkHref = (href) => href.replace(/[()\s]/g, (c) => HREF_ESCAPES[c] || encodeURIComponent(c));
+
+function linkToMarkdown(item) {
+  const content = typeof item.content === 'string' ? [{ type: 'text', text: item.content }] : item.content;
+  const label = inlineToMarkdown(content);
+  // the back stores the description after xss-clean: a `<` in the href arrives as `&lt;` (same decode as the label's text)
+  const href = typeof item.href === 'string' ? decodeHtmlEntities(item.href).trim() : '';
+  if (!href || !LINK_SCHEME.test(href)) return label;
+  return `[${escapeLinkLabel(label || href)}](${encodeLinkHref(href)})`;
+}
+
 export function inlineToMarkdown(content) {
   if (!content || !Array.isArray(content)) return '';
   return content
     .map((item) => {
+      if (item && item.type === 'link') return linkToMarkdown(item);
       let text = item.text || '';
       if (!text) return '';
 
@@ -153,10 +169,11 @@ export function blockNoteToMarkdown(blocks, indent = 0) {
 
 // --- Markdown -> BlockNote ---
 
-export function parseInlineMarkdown(text) {
+/** Inline `**b**`, `*i*`, `~~s~~`, `` `c` `` -> styled text items; a lone `*`, `~` or `` ` `` stays as text. */
+function parseStyledText(text) {
   const content = [];
   // Order: bold (**), italic (*), strikethrough (~~), code (`)
-  const regex = /(\*\*(.+?)\*\*|\*(.+?)\*|~~(.+?)~~|`(.+?)`|([^*~`]+))/g;
+  const regex = /(\*\*(.+?)\*\*|\*(.+?)\*|~~(.+?)~~|`(.+?)`|([^*~`]+)|([*~`]))/g;
   let match;
   while ((match = regex.exec(text)) !== null) {
     if (match[2]) {
@@ -171,11 +188,34 @@ export function parseInlineMarkdown(text) {
       });
     } else if (match[5]) {
       content.push({ type: 'text', text: match[5], styles: { code: true } });
-    } else if (match[6]) {
-      content.push({ type: 'text', text: match[6], styles: {} });
+    } else {
+      content.push({ type: 'text', text: match[6] ?? match[7], styles: {} });
     }
   }
   return content.length > 0 ? content : [{ type: 'text', text, styles: {} }];
+}
+
+// A code span is consumed (stays text, styled by parseStyledText) so `[x](y)` inside backticks is never a link.
+// Label: escapes or any char but \ [ ] newline. Href: no whitespace, one level of balanced (parentheses).
+const LINK_OR_CODE = /`[^`\n]+`|\[((?:\\.|[^\\[\]\n])*)\]\(((?:[^\s()]|\([^\s()]*\))+)\)/g;
+const unescapeLabel = (s) => s.replace(/\\([\\[\]])/g, '$1');
+const decodeHref = (s) => s.replace(/%28/gi, '(').replace(/%29/gi, ')');
+
+/** Inline Markdown -> BlockNote items: `[text](url)` (http, https, mailto only) becomes a link; the rest, styled text. */
+export function parseInlineMarkdown(text) {
+  const out = [];
+  let last = 0;
+  for (const m of text.matchAll(LINK_OR_CODE)) {
+    if (m[2] === undefined) continue; // code span
+    const href = decodeHref(m[2]);
+    if (!LINK_SCHEME.test(href)) continue; // javascript:, data:, relative... stay literal text
+    if (m.index > last) out.push(...parseStyledText(text.slice(last, m.index)));
+    const label = unescapeLabel(m[1]);
+    out.push({ type: 'link', href, content: parseStyledText(label || href) });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(...parseStyledText(text.slice(last)));
+  return out.length > 0 ? out : [{ type: 'text', text, styles: {} }];
 }
 
 function makeBlock(type, text, props = {}) {

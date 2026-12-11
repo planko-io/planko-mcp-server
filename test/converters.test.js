@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import {
   blockNoteToMarkdown,
@@ -300,5 +302,132 @@ describe('markdownToDescription', () => {
     const parsed = JSON.parse(result);
     expect(parsed).toHaveLength(1);
     expect(parsed[0].type).toBe('paragraph');
+  });
+});
+
+// PL376: links. Fixture de paridade idêntica byte a byte no planko-back, planko-front-v2 e planko-agent.
+const FIXTURE_URL = new URL('./fixtures/instruction-links.cases.json', import.meta.url);
+const INSTRUCTION_LINKS_FIXTURE_SHA256 = '1584dee8d6b72cfd16ccef5488cbd1dc40102c9fd8a269fbc2be3f08f11f5bbe';
+const linkCases = JSON.parse(readFileSync(FIXTURE_URL, 'utf8'));
+const text = (t, styles = {}) => ({ type: 'text', text: t, styles });
+
+describe('links (PL376) — blocks to Markdown', () => {
+  it('the fixture is the same file as in the other three repos', () => {
+    expect(createHash('sha256').update(readFileSync(FIXTURE_URL)).digest('hex')).toBe(INSTRUCTION_LINKS_FIXTURE_SHA256);
+  });
+
+  it('converts the fixture blocks to the shared Markdown', () => {
+    expect(descriptionToMarkdown(JSON.stringify(linkCases.blocks))).toBe(linkCases.markdown);
+  });
+
+  const link = (href, content) => [text('a '), { type: 'link', href, content }];
+
+  it.each([
+    ['space and newline in href are percent-encoded', link('https://x.io/a b\nc', [text('x')]), 'a [x](https://x.io/a%20b%0Ac)'],
+    ['backslash and newline in the label', link('https://x.io', [text('a\\b\nc')]), 'a [a\\\\b c](https://x.io)'],
+    ['data: scheme keeps only the text', link('data:text/html,x', [text('t')]), 'a t'],
+    ['missing href keeps only the text', link(undefined, [text('t')]), 'a t'],
+    ['blank href keeps only the text', link('   ', [text('t')]), 'a t'],
+    ['scheme is case-insensitive', link('HTTPS://x.io', [text('t')]), 'a [t](HTTPS://x.io)'],
+    ['string content', link('https://x.io', 'rótulo'), 'a [rótulo](https://x.io)'],
+  ])('%s', (_, content, expected) => {
+    expect(inlineToMarkdown(content)).toBe(expected);
+  });
+});
+
+describe('links (PL376) — Markdown to blocks', () => {
+  it('Markdown of the fixture is stable through blocks and back', () => {
+    expect(blockNoteToMarkdown(markdownToBlockNote(linkCases.markdown))).toBe(linkCases.markdown);
+  });
+
+  it('rebuilds each original link with the same href, text and styles (round trip)', () => {
+    const blocks = markdownToBlockNote(linkCases.markdown);
+    for (const i of linkCases.linkBlockIndexes) {
+      const original = linkCases.blocks[i].content.find((c) => c.type === 'link');
+      const rebuilt = blocks[i].content.find((c) => c.type === 'link');
+      expect(rebuilt, `block ${i}`).toEqual({
+        type: 'link',
+        href: original.href,
+        content: original.content.map((c) => ({ type: 'text', text: c.text, styles: c.styles })),
+      });
+    }
+  });
+
+  it('round-trips through markdownToDescription and descriptionToMarkdown', () => {
+    expect(descriptionToMarkdown(markdownToDescription(linkCases.markdown))).toBe(linkCases.markdown);
+  });
+
+  it('the quote block comes back as a paragraph and keeps its link', () => {
+    expect(markdownToBlockNote(linkCases.markdown)[7]).toMatchObject({
+      type: 'paragraph',
+      content: [text('Citação com '), { type: 'link', href: 'https://planko.io/c', content: [text('link')] }],
+    });
+  });
+
+  it('documented: a `[x](y)` typed as plain text becomes a link after a round trip', () => {
+    expect(markdownToBlockNote(linkCases.markdown)[10].content).toEqual([
+      text('Digitado: '),
+      { type: 'link', href: 'https://exemplo.com', content: [text('x')] },
+    ]);
+  });
+
+  it('the href written after xss-clean comes back decoded', () => {
+    expect(markdownToBlockNote(linkCases.markdown)[11].content).toEqual([
+      { type: 'link', href: 'https://planko.io/busca?q=a<b&c=1', content: [text('busca')] },
+    ]);
+  });
+
+  it('keeps the text around the link and its spaces, in order', () => {
+    expect(parseInlineMarkdown('Veja **já** [a página](https://x.io/p) e *depois* fim')).toEqual([
+      text('Veja '),
+      text('já', { bold: true }),
+      text(' '),
+      { type: 'link', href: 'https://x.io/p', content: [text('a página')] },
+      text(' e '),
+      text('depois', { italic: true }),
+      text(' fim'),
+    ]);
+  });
+
+  it('decodes %28/%29 and accepts balanced parentheses in the href', () => {
+    expect(parseInlineMarkdown('[W](https://w.org/Foo_%28bar%29)')).toEqual([{ type: 'link', href: 'https://w.org/Foo_(bar)', content: [text('W')] }]);
+    expect(parseInlineMarkdown('[W](https://w.org/Foo_(bar))')).toEqual([{ type: 'link', href: 'https://w.org/Foo_(bar)', content: [text('W')] }]);
+  });
+
+  it('unescapes \\[, \\] and \\\\ in the label', () => {
+    expect(parseInlineMarkdown('[a \\[b\\] \\\\](https://x.io)')).toEqual([{ type: 'link', href: 'https://x.io', content: [text('a [b] \\')] }]);
+  });
+
+  it.each([
+    ['unclosed', 'veja [texto]( fim'],
+    ['empty href', 'veja [texto]() fim'],
+    ['unclosed label', 'veja [texto fim'],
+  ])('malformed Markdown stays literal text (%s)', (_, md) => {
+    expect(parseInlineMarkdown(md)).toEqual([text(md)]);
+  });
+
+  it.each([
+    ['javascript:', '[clique](javascript:alert%281%29)'],
+    ['data:', '[x](data:text/html,oi)'],
+    ['relative', '[x](/caminho)'],
+  ])('only http, https and mailto become links (%s stays text)', (_, md) => {
+    const content = parseInlineMarkdown(md);
+    expect(content.some((c) => c.type === 'link')).toBe(false);
+    expect(content.map((c) => c.text).join('')).toBe(md);
+  });
+
+  it('a link inside a code span stays code', () => {
+    expect(parseInlineMarkdown('`[x](https://x.io)`')).toEqual([text('[x](https://x.io)', { code: true })]);
+  });
+
+  it('a lone *, ~ or backtick is kept as text', () => {
+    expect(parseInlineMarkdown('a * b')).toEqual([text('a '), text('*'), text(' b')]);
+    expect(parseInlineMarkdown('[https://site.edu/~user](https://site.edu/~user)')).toEqual([
+      { type: 'link', href: 'https://site.edu/~user', content: [text('https://site.edu/'), text('~'), text('user')] },
+    ]);
+  });
+
+  it('instructions without links keep the previous output', () => {
+    expect(parseInlineMarkdown('hello **bold** world')).toEqual([text('hello '), text('bold', { bold: true }), text(' world')]);
   });
 });

@@ -1,0 +1,36 @@
+{
+  "blocks": [
+    { "type": "paragraph", "content": [
+      { "type": "text", "text": "Veja ", "styles": {} },
+      { "type": "link", "href": "https://planko.io/precos", "content": [{ "type": "text", "text": "a página de preços", "styles": {} }] },
+      { "type": "text", "text": " antes.", "styles": {} } ], "children": [] },
+    { "type": "paragraph", "content": [
+      { "type": "link", "href": "https://planko.io", "content": [{ "type": "text", "text": "https://planko.io", "styles": {} }] } ], "children": [] },
+    { "type": "paragraph", "content": [
+      { "type": "text", "text": "Sem href: ", "styles": {} },
+      { "type": "link", "href": "", "content": [{ "type": "text", "text": "texto solto", "styles": {} }] } ], "children": [] },
+    { "type": "paragraph", "content": [
+      { "type": "text", "text": "Perigoso: ", "styles": {} },
+      { "type": "link", "href": "javascript:alert(1)", "content": [{ "type": "text", "text": "clique", "styles": {} }] } ], "children": [] },
+    { "type": "paragraph", "content": [
+      { "type": "link", "href": "https://planko.io/blog", "content": [{ "type": "text", "text": "blog", "styles": { "bold": true } }] } ], "children": [] },
+    { "type": "bulletListItem", "content": [
+      { "type": "text", "text": "Fonte: ", "styles": {} },
+      { "type": "link", "href": "mailto:contato@planko.io", "content": [{ "type": "text", "text": "e-mail", "styles": {} }] } ], "children": [] },
+    { "type": "heading", "props": { "level": 2 }, "content": [
+      { "type": "link", "href": "https://planko.io/relatorio", "content": [{ "type": "text", "text": "Relatório [v2]", "styles": {} }] } ], "children": [] },
+    { "type": "quote", "content": [
+      { "type": "text", "text": "Citação com ", "styles": {} },
+      { "type": "link", "href": "https://planko.io/c", "content": [{ "type": "text", "text": "link", "styles": {} }] } ], "children": [] },
+    { "type": "paragraph", "content": [
+      { "type": "link", "href": "https://pt.wikipedia.org/wiki/Foo_(bar)", "content": [{ "type": "text", "text": "Wikipedia", "styles": {} }] } ], "children": [] },
+    { "type": "paragraph", "content": [
+      { "type": "link", "href": "https://planko.io/vazio", "content": [] } ], "children": [] },
+    { "type": "paragraph", "content": [
+      { "type": "text", "text": "Digitado: [x](https://exemplo.com)", "styles": {} } ], "children": [] },
+    { "type": "paragraph", "content": [
+      { "type": "link", "href": "https://planko.io/busca?q=a&lt;b&amp;c=1", "content": [{ "type": "text", "text": "busca", "styles": {} }] } ], "children": [] }
+  ],
+  "markdown": "Veja [a página de preços](https://planko.io/precos) antes.\n[https://planko.io](https://planko.io)\nSem href: texto solto\nPerigoso: clique\n[**blog**](https://planko.io/blog)\n- Fonte: [e-mail](mailto:contato@planko.io)\n## [Relatório \\[v2\\]](https://planko.io/relatorio)\nCitação com [link](https://planko.io/c)\n[Wikipedia](https://pt.wikipedia.org/wiki/Foo_%28bar%29)\n[https://planko.io/vazio](https://planko.io/vazio)\nDigitado: [x](https://exemplo.com)\n[busca](https://planko.io/busca?q=a<b&c=1)",
+  "linkBlockIndexes": [0, 1, 4, 5, 6, 7, 8]
+}
