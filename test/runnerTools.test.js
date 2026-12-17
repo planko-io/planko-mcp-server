@@ -402,6 +402,7 @@ describe('PL387 — planko_agent_suggest_subtask fields, limits and guidance', (
       /frases corridas/,
       /nunca no name nem na description/,
       /Se não responder/,
+      /nomes desconhecidos voltam em unknownTags/,
       /ferramentas que você tem nesta execução/,
     ]) {
       expect(description).toMatch(re);

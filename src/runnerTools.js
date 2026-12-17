@@ -69,6 +69,7 @@ export const SUGGEST_SUBTASK_DESCRIPTION = [
     'que texto corrido no formato do app: fora dos Passos, prefira frases corridas.',
   '- Decisão que só o dono pode tomar: escreva a pergunta com as opções e a suposição padrão ("Se não responder: …"), para a tarefa não travar.',
   '- Data de execução, prazo e tags vão nos campos datePlain, deadline e tags, nunca no name nem na description; o name não leva data.',
+  '- Tag precisa já existir no Planko do dono; nomes desconhecidos voltam em unknownTags e são descartados.',
   `Exemplo:\n${SUGGEST_EXAMPLE}`,
 ].join('\n');
 
