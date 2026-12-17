@@ -18,6 +18,61 @@ const ANNOTATIONS = {
 
 const objectId = z.string().regex(/^[a-fA-F\d]{24}$/, 'Must be a 24-character hex ObjectId');
 
+// PL387: same rule as the back's custom `datePlain` (custom.validation.js:20): YYYY-MM-DD and a real calendar date.
+const isCalendarDate = (v) => {
+  const [y, m, d] = v.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+};
+const datePlain = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be YYYY-MM-DD')
+  .refine(isCalendarDate, 'Must be a valid calendar date');
+// Mirrors the back Joi `tagNames` (agent.validation.js:98)
+const tagNames = z.array(z.string().trim().min(1).max(50)).max(20);
+
+/** Instrução limit, measured as the back measures it (planko-back utils/descriptionMarkdown.js instructionLength). */
+export const INSTRUCTION_MAX_CHARS = 5500;
+/** Back Joi limit on the serialized BlockNote JSON we send (agent.validation.js suggest `description: Joi.string().max(20000)`). */
+export const DESCRIPTION_MAX_SERIALIZED = 20000;
+
+// PL387: duplicated in planko-agent src/worker/runTools.ts (SUGGEST_EXAMPLE, SUGGEST_GUIDANCE). Change both together.
+export const SUGGEST_EXAMPLE = [
+  '### Resumo',
+  'Reler o checkout unificado e listar o que mudou desde a última análise.',
+  '',
+  '### Contexto',
+  'Sugerida a partir da tarefa "<título da tarefa pai>": <o achado que motivou a sugestão, com link ou caminho>.',
+  '',
+  '### Instrução',
+  '<o que fazer e as regras>. Decisão do dono: "<pergunta>? A) …, B) …. Se não responder: A."',
+  '',
+  '### Passos',
+  '1. <passo com uma ferramenta que você tem nesta execução>',
+  '2. <passo>',
+  '3. <passo>',
+  '',
+  '### Entrega',
+  '<o que entregar, em que formato e onde>.',
+].join('\n');
+
+export const SUGGEST_SUBTASK_DESCRIPTION = [
+  'Sugere uma subtarefa sob uma tarefa agêntica. Ela nasce como sugestão; nunca roda antes de o dono aceitar, e ao aceitar ' +
+    'a description vai para a fila COMO ESTÁ, sem reescrita: escreva-a pronta para executar.',
+  'Formato da description (Markdown): exatamente cinco títulos H3, com estes rótulos e nesta ordem: ### Resumo, ### Contexto, ' +
+    '### Instrução, ### Passos, ### Entrega. Use ### (nunca ## nem outro nível). ### Resumo é a primeira linha: nada antes dele ' +
+    '(nem título, nem introdução).',
+  '- Resumo: 1 ou 2 frases. Contexto: autocontido; cite a tarefa pai e o achado que motivou a sugestão, com links ou caminhos. ' +
+    'Instrução: o que fazer e as regras. Passos: lista numerada de 3 a 12 passos, citando só as ferramentas que você tem nesta ' +
+    'execução. Entrega: o que entregar, em que formato e onde.',
+  '- Tamanho: mire em ~4000 caracteres; teto de 5500 (acima disso a sugestão é recusada). Listas, negrito e links pesam bem mais ' +
+    'que texto corrido no formato do app: fora dos Passos, prefira frases corridas.',
+  '- Decisão que só o dono pode tomar: escreva a pergunta com as opções e a suposição padrão ("Se não responder: …"), para a tarefa não travar.',
+  '- Data de execução, prazo e tags vão nos campos datePlain, deadline e tags, nunca no name nem na description; o name não leva data.',
+  '- Tag precisa já existir no Planko do dono; nomes desconhecidos voltam em unknownTags e são descartados.',
+  `Exemplo:\n${SUGGEST_EXAMPLE}`,
+].join('\n');
+
 // Whitelist of agentRunMeta (arquitetura §2.1); mirrors the back Joi. .strict(): the agent cannot invent keys.
 const RUN_META_NUMBERS = [
   'steps',
@@ -151,25 +206,61 @@ export function registerRunnerTools(server, { api }) {
     'planko_agent_suggest_subtask',
     {
       title: 'Suggest subtask',
-      description:
-        'Suggest a subtask under an agentic task. It is created as a suggestion that the owner accepts or rejects; it never runs before being accepted. ' +
-        'If it depends on a decision only the owner can make, write the question and the options in the description (e.g. "A) …, B) …, C) …, or another one"): ' +
-        'the owner edits the instruction before accepting.',
+      description: SUGGEST_SUBTASK_DESCRIPTION,
       inputSchema: {
         parentTaskId: objectId.describe('Id of the agentic parent task'),
-        name: z.string().min(1).max(200).describe('Subtask title'),
-        description: z.string().optional().describe('Instructions for the subtask, as Markdown'),
+        name: z.string().min(1).max(200).describe('Subtask title, without dates'),
+        description: z
+          .string()
+          .optional()
+          .describe('Instrução da subtarefa em Markdown, no formato da descrição da ferramenta (até 5500 caracteres)'),
         timeoutMin: z.number().int().min(1).max(1440).optional().describe('Timeout in minutes (default 60)'),
+        datePlain: datePlain
+          .optional()
+          .describe('Data de execução (YYYY-MM-DD), quando a tarefa aparece na agenda. Sem ela, a tarefa nasce hoje.'),
+        deadline: datePlain.optional().describe('Prazo final (YYYY-MM-DD), independente da data de execução.'),
+        tags: tagNames
+          .optional()
+          .describe(
+            'NOMES de tags que já existem no Planko do dono (sem "#"), até 20. Tag inexistente não é criada: volta em unknownTags e é descartada.'
+          ),
       },
       annotations: ANNOTATIONS.WRITE,
     },
-    async ({ parentTaskId, name, description, timeoutMin }) => {
+    async ({ parentTaskId, name, description, timeoutMin, datePlain, deadline, tags }) => {
       try {
-        const body = { name, description: markdownToDescription(description) };
+        // A blank line before "### Resumo" would become an empty first block: the app would not see it as organized
+        const desc = markdownToDescription(description?.trimStart());
+        if (desc != null) {
+          const length = descriptionToMarkdown(desc).length;
+          if (length > INSTRUCTION_MAX_CHARS) {
+            return toolError(
+              `planko_agent_suggest_subtask failed: a description tem ${length} caracteres e o teto é ${INSTRUCTION_MAX_CHARS}. ` +
+                `Reduza ${length - INSTRUCTION_MAX_CHARS} e chame de novo.`
+            );
+          }
+          // The back's Joi caps the serialized JSON, not the Markdown: lists, bold and links inflate it many times over
+          if (desc.length > DESCRIPTION_MAX_SERIALIZED) {
+            return toolError(
+              `planko_agent_suggest_subtask failed: a description tem ${length} caracteres, mas a formatação a leva a ` +
+                `${desc.length} no formato do app, e o teto é ${DESCRIPTION_MAX_SERIALIZED}. Troque listas, negrito e links ` +
+                'por frases corridas (os Passos podem continuar numerados), ou encurte, e chame de novo.'
+            );
+          }
+        }
+        const body = { name };
+        if (desc != null) body.description = desc;
         if (timeoutMin !== undefined) body.agentTimeoutMin = timeoutMin;
-        if (body.description == null) delete body.description;
-        const { task } = await api.suggestSubtask(parentTaskId, body);
-        return toolOk(`Suggested subtask "${task.name}" (id: ${task.id}) under ${parentTaskId}: ${task.agentStatus}`);
+        if (datePlain) body.datePlain = datePlain;
+        if (deadline) body.deadline = deadline;
+        if (tags?.length) body.tagNames = tags;
+        const { task, unknownTags } = await api.suggestSubtask(parentTaskId, body);
+        const date = task.datePlain ? ` for ${task.datePlain}` : '';
+        let text = `Suggested subtask "${task.name}" (id: ${task.id}) under ${parentTaskId}${date}: ${task.agentStatus}`;
+        if (Array.isArray(unknownTags) && unknownTags.length) {
+          text += `\nTags não encontradas no Planko do dono (não criadas): ${unknownTags.join(', ')}. Avise o dono no resultado.`;
+        }
+        return toolOk(text);
       } catch (err) {
         return toolError(`planko_agent_suggest_subtask failed: ${err.message}`);
       }
