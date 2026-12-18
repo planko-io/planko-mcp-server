@@ -16,6 +16,7 @@
  *   planko_complete_task — works on any item id
  *   planko_list_all — tasks + sticky notes + notes in one listing
  *   planko_recommend_task — suggest a task for the account owner to accept/reject
+ *   planko_list_meetings / planko_view_meeting / planko_get_meeting_transcript — Reuniões (read-only)
  *
  * Runner mode tools (PL330 agentic tasks; E9/PL347 standardized contract):
  *   planko_agent_claim — the back claim payload with the same names (description, context,

@@ -188,6 +188,37 @@ export function createApiClient({ apiKey, apiBase }) {
     async getTask(taskId) {
       return request('GET', `/mcp-project-sync/tasks/${taskId}`);
     },
+
+    // --- Reuniões (PL389, read-only) ---
+
+    /**
+     * GET /mcp-project-sync/meetings?search=&cursor= — newest first, pages of 50.
+     * The back validates the query strictly: only `search` and `cursor` (the
+     * startedAt ISO date of the last meeting seen) are sent.
+     * Returns { results: [...], nextCursor }.
+     */
+    async listMeetings({ search, cursor } = {}) {
+      const qs = new URLSearchParams();
+      if (search) qs.set('search', search);
+      if (cursor) qs.set('cursor', cursor);
+      const query = qs.toString();
+      return request('GET', `/mcp-project-sync/meetings${query ? `?${query}` : ''}`);
+    },
+
+    /**
+     * GET /mcp-project-sync/meetings/:id — the meeting plus summary, suggestions[] and parts[].
+     */
+    async getMeeting(meetingId) {
+      return request('GET', `/mcp-project-sync/meetings/${meetingId}`);
+    },
+
+    /**
+     * GET /mcp-project-sync/meetings/:id/segments — { segments: [...] }: final lines of the
+     * transcribed parts, live lines of the others.
+     */
+    async getMeetingSegments(meetingId) {
+      return request('GET', `/mcp-project-sync/meetings/${meetingId}/segments`);
+    },
   };
 }
 
