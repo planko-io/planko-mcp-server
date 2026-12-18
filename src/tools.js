@@ -25,6 +25,7 @@ import {
   hasOwnerInfo,
 } from './projectLock.js';
 import { markdownToDescription } from './converters.js';
+import { renderMeetingList, renderMeeting, renderTranscriptOutput, describeMeetingError } from './meetings.js';
 
 export function toolOk(text) {
   return { content: [{ type: 'text', text }] };
@@ -954,6 +955,113 @@ export function registerStandaloneTools(server, { api, projectLock = null, wrapH
         return await handleView(taskId);
       } catch (err) {
         return toolError(`View sticky note failed: ${err.message}`);
+      }
+    })
+  );
+
+  // ---- Reuniões (PL389, read-only) ----
+  // Not under a project lock (meetings belong to the user, not to a project), and only when the
+  // api client implements them (planko-back's in-process api gains them in its own release).
+  if (PROJECT_LOCK || typeof api.listMeetings !== 'function') return;
+
+  const meetingId = objectId.describe('Id of the meeting (required)');
+
+  // ---- planko_list_meetings ----
+  server.registerTool(
+    'planko_list_meetings',
+    {
+      title: 'List meetings',
+      description: 'List meetings recorded in Planko\'s Reuniões module, newest first: id, title, date/time, duration, status, linked calendar event/project and pending suggested tasks. All filters are optional; omit any the user did not explicitly ask for. Use nextCursor to page to older meetings. Returns a concise summary, not raw JSON.',
+      inputSchema: {
+        search: z
+          .string()
+          .max(100)
+          .optional()
+          .describe('Search text: matches the title or the final transcript'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe('Max meetings to return (default 20, max 50)'),
+        cursor: z
+          .string()
+          .refine((v) => !Number.isNaN(Date.parse(v)), 'Must be the nextCursor (ISO date) of a previous call')
+          .optional()
+          .describe('nextCursor of a previous call, to list older meetings'),
+      },
+      annotations: ANNOTATIONS.READ_ONLY,
+    },
+    wrapHandler('planko_list_meetings', async ({ search, limit, cursor }) => {
+      try {
+        const res = await api.listMeetings({ search, cursor });
+        return toolOk(renderMeetingList(res, { limit: limit || 20, search }));
+      } catch (err) {
+        return toolError(describeMeetingError(err, 'List meetings failed'));
+      }
+    })
+  );
+
+  // ---- planko_view_meeting ----
+  server.registerTool(
+    'planko_view_meeting',
+    {
+      title: 'View meeting',
+      description: 'View one meeting recorded in Planko\'s Reuniões module: title, date, duration, status, linked calendar event/project, the summary and the suggested tasks with their status (pending/accepted/rejected), quote and time. Does not include the transcript (use planko_get_meeting_transcript).',
+      inputSchema: { meetingId },
+      annotations: ANNOTATIONS.READ_ONLY,
+    },
+    wrapHandler('planko_view_meeting', async ({ meetingId: id }) => {
+      try {
+        return toolOk(renderMeeting(await api.getMeeting(id)));
+      } catch (err) {
+        return toolError(describeMeetingError(err, 'View meeting failed', id));
+      }
+    })
+  );
+
+  // ---- planko_get_meeting_transcript ----
+  server.registerTool(
+    'planko_get_meeting_transcript',
+    {
+      title: 'Get meeting transcript',
+      description: 'Read the transcript of a meeting recorded in Planko\'s Reuniões module, as lines "[mm:ss] Speaker: text". Returns the final transcript when it exists, otherwise the live one captured during the recording, and says which. Long transcripts are cut at maxChars with a truncation marker and a nextFromMs: call again with fromMs set to it to read on. fromMs/toMs select a time window (ms from the start of the recording).',
+      inputSchema: {
+        meetingId,
+        fromMs: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe('Start of the window, ms from the start of the recording (inclusive). Use the nextFromMs of a truncated call to continue.'),
+        toMs: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe('End of the window, ms from the start of the recording (exclusive)'),
+        maxChars: z
+          .number()
+          .int()
+          .min(1000)
+          .max(100000)
+          .optional()
+          .describe('Max characters of transcript to return (default 40000)'),
+      },
+      annotations: ANNOTATIONS.READ_ONLY,
+    },
+    wrapHandler('planko_get_meeting_transcript', async ({ meetingId: id, fromMs, toMs, maxChars }) => {
+      if (toMs != null && toMs <= (fromMs || 0)) {
+        return toolError('Get meeting transcript failed: toMs must be greater than fromMs.');
+      }
+      try {
+        const [meeting, segments] = await Promise.all([api.getMeeting(id), api.getMeetingSegments(id)]);
+        return toolOk(
+          renderTranscriptOutput(meeting, segments, { fromMs: fromMs || 0, toMs, maxChars: maxChars || 40000 })
+        );
+      } catch (err) {
+        return toolError(describeMeetingError(err, 'Get meeting transcript failed', id));
       }
     })
   );

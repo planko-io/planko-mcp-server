@@ -4,7 +4,7 @@ MCP server for syncing [Planko](https://planko.io) tasks with local Markdown fil
 
 ## Features
 
-- **22 tools**: 3 folder-sync tools + 10 standalone task/note/sticky-note CRUD tools + 7 standalone read (list/view) tools + `planko_recommend_task` (suggest a task for the owner to accept or reject) + `planko_suggest_agentic_task` (suggest a task for one of the owner's agents, accepted on the Agentes page), incl. `planko_list_all` and kanban board/column filters
+- **25 tools**: 3 folder-sync tools + 10 standalone task/note/sticky-note CRUD tools + 7 standalone read (list/view) tools + 3 read-only meeting tools (Reuniões: list, detail, transcript) + `planko_recommend_task` (suggest a task for the owner to accept or reject) + `planko_suggest_agentic_task` (suggest a task for one of the owner's agents, accepted on the Agentes page), incl. `planko_list_all` and kanban board/column filters
 - **Type-aware sync**: each folder syncs either **tasks** (type=1) or **notes** (type=2), chosen at setup
 - **Multi-folder**: sync multiple projects to different local folders
 - **Bidirectional sync**: pull remote changes, push local changes
@@ -252,6 +252,26 @@ planko_list_all(search: "orçamento", limit: 20)
 planko_list_notes(search: "meeting", showCompleted: false)
 planko_view_task(taskId: "665f...c0")
 planko_view_note(taskId: "665f...aa")
+```
+
+### Meeting tools (Reuniões, read-only)
+
+Read the meetings recorded in Planko's **Reuniões** module: transcript, summary and suggested tasks. Nothing is written. The module is enabled per account (allowlist): for an account without it, every call answers that the Reuniões module is not available for this account. Not registered under `PLANKO_PROJECT_LOCK` (meetings belong to the user, not to a project).
+
+| Tool | Description | Parameters |
+|---|---|---|
+| `planko_list_meetings` | Your meetings, newest first: id, title, date/time, duration, status, linked calendar event/project, pending suggestions | `search` (title or final transcript, optional), `limit` (default 20, max 50), `cursor` (the `nextCursor` of a previous call) |
+| `planko_view_meeting` | One meeting: date, duration, status, linked event/project, summary, suggested tasks with status (`pending`/`accepted`/`rejected`), quote and time. No transcript | `meetingId` (required) |
+| `planko_get_meeting_transcript` | Transcript as `[mm:ss] Speaker: text` lines. The final transcript when it exists, otherwise the live one, and says which and whether the meeting is still processing | `meetingId` (required), `fromMs`/`toMs` (window in ms from the start of the recording, optional), `maxChars` (default 40000, 1000–100000) |
+
+Speakers: renamed names when set in the app, otherwise `Eu` (you), `Outros` (the other side, live transcript) or `Falante N`. Dates are shown in `America/Sao_Paulo`. A transcript longer than `maxChars` ends with a truncation marker and a `nextFromMs`: call again with `fromMs` set to it to read on.
+
+Endpoints: `GET /mcp-project-sync/meetings`, `/mcp-project-sync/meetings/:id` and `/mcp-project-sync/meetings/:id/segments` (user API key).
+
+```
+planko_list_meetings(search: "acme", limit: 10)
+planko_view_meeting(meetingId: "6760...b1")
+planko_get_meeting_transcript(meetingId: "6760...b1", fromMs: 600000, maxChars: 20000)
 ```
 
 ### Sync preview

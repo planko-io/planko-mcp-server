@@ -322,3 +322,43 @@ describe('createApiClient error messages', () => {
     await expect(makeClient().getTask('x')).rejects.toThrow(/^Invalid projectId$/);
   });
 });
+
+describe('api meetings endpoints (PL389)', () => {
+  it('listMeetings GETs /meetings with only search and cursor (the back rejects other keys)', async () => {
+    await makeClient().listMeetings({ search: 'kickoff', cursor: '2026-12-01T10:00:00.000Z' });
+    const url = new URL(lastCall().url);
+    expect(`${url.origin}${url.pathname}`).toBe(`${BASE}/mcp-project-sync/meetings`);
+    expect(url.searchParams.get('search')).toBe('kickoff');
+    expect(url.searchParams.get('cursor')).toBe('2026-12-01T10:00:00.000Z');
+    expect([...url.searchParams.keys()].sort()).toEqual(['cursor', 'search']);
+    expect(lastCall().options.method).toBe('GET');
+  });
+
+  it('listMeetings omits blank params', async () => {
+    await makeClient().listMeetings({ search: '', cursor: undefined });
+    expect(lastCall().url).toBe(`${BASE}/mcp-project-sync/meetings`);
+  });
+
+  it('getMeeting GETs /meetings/:id', async () => {
+    await makeClient().getMeeting('abc123');
+    expect(lastCall().url).toBe(`${BASE}/mcp-project-sync/meetings/abc123`);
+    expect(lastCall().options.headers['x-api-key']).toBe('test-key');
+  });
+
+  it('getMeetingSegments GETs /meetings/:id/segments', async () => {
+    await makeClient().getMeetingSegments('abc123');
+    expect(lastCall().url).toBe(`${BASE}/mcp-project-sync/meetings/abc123/segments`);
+  });
+
+  it('keeps the HTTP status on the thrown error', async () => {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: false,
+      status: 403,
+      text: async () => JSON.stringify({ code: 403, message: 'This feature is not available for your account.' }),
+    }));
+    await expect(makeClient().getMeeting('abc123')).rejects.toMatchObject({
+      status: 403,
+      message: 'This feature is not available for your account.',
+    });
+  });
+});
