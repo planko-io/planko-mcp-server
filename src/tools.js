@@ -1056,6 +1056,8 @@ export function registerStandaloneTools(server, { api, projectLock = null, wrapH
         return toolError('Get meeting transcript failed: toMs must be greater than fromMs.');
       }
       try {
+        // Each continuation (fromMs) refetches the meeting and all its segments and cuts here: the
+        // back has no paged segments endpoint, and transcripts are small enough for now.
         const [meeting, segments] = await Promise.all([api.getMeeting(id), api.getMeetingSegments(id)]);
         return toolOk(
           renderTranscriptOutput(meeting, segments, { fromMs: fromMs || 0, toMs, maxChars: maxChars || 40000 })
