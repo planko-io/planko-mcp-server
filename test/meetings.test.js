@@ -320,6 +320,62 @@ describe('planko_view_meeting', () => {
     expect(text).toMatch(/<\/meeting_content>\n\nTranscript: call planko_get_meeting_transcript/);
   });
 
+  it('PL390 format 2: Summary, Decisions, Actions with owner, Involving you, in order', async () => {
+    const v2 = {
+      ...meeting(),
+      summary: {
+        format: 2,
+        points: ['Escopo fechado'],
+        decisions: ['Prazo em janeiro'],
+        actions: [
+          { text: 'Enviar proposta', owner: 'Você' },
+          { text: 'Revisar\ncontrato', owner: 'Ana' },
+        ],
+        withYou: ['Enviar proposta até sexta'],
+        usedNotes: true,
+        generatedAt: '2026-12-10T14:00:00.000Z',
+      },
+      suggestions: [],
+    };
+    const { call } = setup({ getMeeting: vi.fn(async () => v2) });
+    const text = (await call('planko_view_meeting', { meetingId: ID })).content[0].text;
+    expect(text).toMatch(
+      /## Summary\n\n- Escopo fechado\n\nDecisions:\n- Prazo em janeiro\n\nActions:\n- Enviar proposta \(Você\)\n- Revisar contrato \(Ana\)\n\nInvolving you:\n- Enviar proposta até sexta/
+    );
+  });
+
+  it('PL390 format 2 without decisions and actions renders like the old format', async () => {
+    const v2 = {
+      ...meeting(),
+      summary: { format: 2, points: ['a'], decisions: [], actions: [], withYou: [] },
+      suggestions: [],
+    };
+    const { call } = setup({ getMeeting: vi.fn(async () => v2) });
+    const text = (await call('planko_view_meeting', { meetingId: ID })).content[0].text;
+    expect(text).toMatch(/## Summary\n\n- a\n/);
+    expect(text).not.toMatch(/Decisions:|Actions:/);
+  });
+
+  it('format 1 ignores decisions/actions and keeps the old rendering', async () => {
+    const v1 = {
+      ...meeting(),
+      summary: { format: 1, points: ['a'], withYou: ['b'], decisions: ['x'], actions: [{ text: 'y', owner: 'z' }] },
+      suggestions: [],
+    };
+    const { call } = setup({ getMeeting: vi.fn(async () => v1) });
+    const text = (await call('planko_view_meeting', { meetingId: ID })).content[0].text;
+    expect(text).toMatch(/## Summary\n\n- a\n\nInvolving you:\n- b/);
+    expect(text).not.toMatch(/Decisions:|Actions:/);
+  });
+
+  it('format 2 with only decisions is not "No summary"', async () => {
+    const v2 = { ...meeting(), summary: { format: 2, points: [], decisions: ['d'], actions: [], withYou: [] }, suggestions: [] };
+    const { call } = setup({ getMeeting: vi.fn(async () => v2) });
+    const text = (await call('planko_view_meeting', { meetingId: ID })).content[0].text;
+    expect(text).not.toMatch(/No summary/);
+    expect(text).toMatch(/Decisions:\n- d/);
+  });
+
   it('explains a missing summary by status', async () => {
     const { call } = setup({
       getMeeting: vi.fn(async () => ({ ...meeting({ status: 'processing' }), summary: null, suggestions: [] })),

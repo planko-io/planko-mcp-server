@@ -149,13 +149,25 @@ function summaryLines(m) {
   const s = m.summary;
   const points = (s && s.points) || [];
   const withYou = (s && s.withYou) || [];
-  if (!points.length && !withYou.length) {
+  // PL390 — format 2 adds Decisions and Actions (everything agreed, with its owner); format 1 has neither
+  const v2 = !!s && s.format === 2;
+  const decisions = (v2 && Array.isArray(s.decisions) && s.decisions) || [];
+  const actions = (v2 && Array.isArray(s.actions) && s.actions) || [];
+  if (!points.length && !decisions.length && !actions.length && !withYou.length) {
     if (IN_PROGRESS.has(m.status)) return ['No summary yet: the meeting is still being processed.'];
     if (m.status === 'short') return ['No summary: the recording was too short.'];
     if (m.status === 'failed') return ['No summary: processing failed.'];
     return ['No summary.'];
   }
   const out = points.map((p) => `- ${cleanText(p)}`);
+  if (decisions.length) {
+    if (out.length) out.push('');
+    out.push('Decisions:', ...decisions.map((d) => `- ${cleanText(d)}`));
+  }
+  if (actions.length) {
+    if (out.length) out.push('');
+    out.push('Actions:', ...actions.map((a) => `- ${cleanText(a && a.text)} (${cleanText(a && a.owner)})`));
+  }
   if (withYou.length) {
     if (out.length) out.push('');
     out.push('Involving you:', ...withYou.map((p) => `- ${cleanText(p)}`));
